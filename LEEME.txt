@@ -1,0 +1,8 @@
+AeroGIS - backend completo (v3)
+
+backend/       API Node + Express + MongoDB   -> cd backend && npm install && npm run dev        (puerto 8000)
+motor-python/  motor de rutas (Flask)         -> pip install -r requirements.txt && python motor_areo.py   (puerto 5000)
+puente-php/    puente PHP -> Python           -> php -S localhost:8080                           (puerto 8080)
+
+motor_areo.py es el archivo de tu compañero (motor_areo_1.py) con el arreglo de evasión; motor-evasion-v3.patch muestra solo lo agregado.
+Orden de arranque: MongoDB, Node, Python, PHP y por último el frontend (npx serve .).

@@ -1,0 +1,155 @@
+--- a/motor_areo.py
++++ b/motor_areo.py
+@@ -5,9 +5,15 @@
+ import networkx as nx
+ from scipy.spatial import KDTree
+ from shapely.geometry import LineString, Point, Polygon
++from shapely.prepared import prep
+ 
+ app = Flask(__name__)
+ 
++# Zonas que NO se pueden cruzar: bases militares (BAM), zonas de seguridad (SEC) y geocercas dibujadas a mano (RES).
++# Las CTR (aeropuertos) no se evitan: son el espacio aéreo donde se despega y se aterriza.
++PREFIJOS_RESTRINGIDOS = ("GEO-BAM-", "GEO-SEC-", "GEO-RES-")  # RES = geocercas dibujadas a mano en el mapa (No Volar)
++K_VECINOS_MAX = 8  # si al evadir el grafo queda sin camino, se reintenta con más vecinos hasta este valor
++
+ 
+ def calcular_distancia_tramo(coord_origen: tuple[float, float], coord_destino: tuple[float, float]) -> float:
+     """Distancia ortodrómica en km entre dos coordenadas (lat, lon) usando geopy."""
+@@ -152,6 +158,25 @@
+     return False
+ 
+ 
++def zonas_restringidas(geocercas: list[dict] | None, prefijos: tuple[str, ...] = PREFIJOS_RESTRINGIDOS) -> list[dict]:
++    """Solo las geocercas que no se pueden cruzar, con su polígono listo para consultas rápidas."""
++    zonas = []
++    for geo in geocercas if isinstance(geocercas, list) else []:
++        if isinstance(geo, dict) and (str(geo.get("_id", "")).startswith(tuple(prefijos)) or geo.get("tipo") == "restringida"):
++            poly = geocerca_a_poligono_lon_lat(geo)
++            if poly is not None:
++                zonas.append({"id": geo.get("_id"), "poly": poly, "prep": prep(poly)})
++    return zonas
++
++
++def tramo_cruza_zonas(coord_a, coord_b, zonas: list[dict], permitidas: set) -> bool:
++    """True si el tramo toca alguna zona restringida que no esté en 'permitidas'."""
++    if not zonas:
++        return False
++    linea = LineString([(coord_a[1], coord_a[0]), (coord_b[1], coord_b[0])])
++    return any(z["id"] not in permitidas and z["prep"].intersects(linea) for z in zonas)
++
++
+ def construir_grafo_evadiendo_geocercas(
+     diccionario_coordenadas: dict[str, tuple[float, float]],
+     geocercas: list[dict] | None = None,
+@@ -165,24 +190,23 @@
+     Si un nodo cae dentro de una geocerca (y no es origen ni destino), se excluye del tránsito.
+     """
+     grafo_aereo = nx.Graph()
+-    poligonos_geo: list[Polygon] = []
++    zonas = zonas_restringidas(geocercas)
+ 
+-    if isinstance(geocercas, list):
+-        for geo in geocercas:
+-            if isinstance(geo, dict):
+-                poly = geocerca_a_poligono_lon_lat(geo)
+-                if poly is not None:
+-                    poligonos_geo.append(poly)
++    # Zonas que contienen al origen o al destino (p. ej. el VOR de Monterrey cae dentro de su base militar):
++    # los tramos que salen o llegan a esos extremos pueden tocarlas; si no, el aeropuerto quedaría aislado.
++    zonas_de_extremo: dict[str, set] = {}
++    for extremo in (origen_id, destino_id):
++        if extremo in diccionario_coordenadas:
++            lat_e, lon_e = diccionario_coordenadas[extremo]
++            zonas_de_extremo[extremo] = {z["id"] for z in zonas if z["prep"].covers(Point(lon_e, lat_e))}
++
++    def permitidas_de(*nodos: str) -> set:
++        return set().union(*(zonas_de_extremo.get(n, set()) for n in nodos))
+ 
+     nodos_permitidos: list[str] = []
+     for nodo, coord in diccionario_coordenadas.items():
+         coord_t = tuple(coord)
+-        en_zona_prohibida = False
+-        if isinstance(geocercas, list):
+-            for geo in geocercas:
+-                if isinstance(geo, dict) and punto_en_geocerca_doc(coord_t, geo):
+-                    en_zona_prohibida = True
+-                    break
++        en_zona_prohibida = any(z["prep"].covers(Point(coord_t[1], coord_t[0])) for z in zonas)
+ 
+         # Permitimos origen/destino aunque estén cerca o dentro de un CTR, pero evitamos usar nodos prohibidos intermedios
+         if not en_zona_prohibida or nodo in (origen_id, destino_id):
+@@ -208,7 +232,7 @@
+ 
+                 coord_a = puntos[i]
+                 coord_b = puntos[idx_vecino]
+-                if not tramo_cruza_geocerca(coord_a, coord_b, poligonos_geo):
++                if not tramo_cruza_zonas(coord_a, coord_b, zonas, permitidas_de(nodo_origen, nodo_destino)):
+                     distancia_km = calcular_distancia_tramo(coord_a, coord_b)
+                     grafo_aereo.add_edge(nodo_origen, nodo_destino, weight=distancia_km)
+ 
+@@ -221,7 +245,7 @@
+             if u in grafo_aereo and v in grafo_aereo and u != v and not grafo_aereo.has_edge(u, v):
+                 coord_u = grafo_aereo.nodes[u]["posicion"]
+                 coord_v = grafo_aereo.nodes[v]["posicion"]
+-                if not tramo_cruza_geocerca(coord_u, coord_v, poligonos_geo):
++                if not tramo_cruza_zonas(coord_u, coord_v, zonas, permitidas_de(u, v)):
+                     dist_km = calcular_distancia_tramo(coord_u, coord_v)
+                     grafo_aereo.add_edge(u, v, weight=dist_km)
+ 
+@@ -275,21 +299,28 @@
+     if not origen_id or not destino_id:
+         raise ValueError("El origen o destino no coincide con ningún waypoint (_id o nombre).")
+ 
+-    grafo = construir_grafo_evadiendo_geocercas(
+-        coords_por_id,
+-        geocercas=geocercas,
+-        k_vecinos=k_vecinos,
+-        rutas_conocidas=rutas_conocidas,
+-        origen_id=origen_id,
+-        destino_id=destino_id,
+-    )
+-
+-    evadio_geocercas = True
+-    try:
+-        ruta_nodos, distancia_km = trazar_ruta_optima(grafo, origen_id, destino_id)
+-    except nx.NetworkXNoPath:
+-        # Respaldo si las geocercas cerraron todos los caminos alternos en el grafo podado
+-        evadio_geocercas = False
++    evitar = bool(data.get("evitar_geocercas", True))
++    evadio_geocercas = False
++    ruta_nodos = None
++    if evitar:
++        # Si al descartar tramos prohibidos no hay camino, se reintenta con más vecinos antes de rendirse.
++        for k in range(k_vecinos, max(k_vecinos, K_VECINOS_MAX) + 1):
++            grafo = construir_grafo_evadiendo_geocercas(
++                coords_por_id,
++                geocercas=geocercas,
++                k_vecinos=k,
++                rutas_conocidas=rutas_conocidas,
++                origen_id=origen_id,
++                destino_id=destino_id,
++            )
++            try:
++                ruta_nodos, distancia_km = trazar_ruta_optima(grafo, origen_id, destino_id)
++                evadio_geocercas = True
++                break
++            except (nx.NetworkXNoPath, nx.NodeNotFound):
++                continue
++    if ruta_nodos is None:
++        # Respaldo: sin evasión (o si las zonas cerraron todos los caminos). La bandera queda en False.
+         grafo_sin_poda = construir_grafo_evadiendo_geocercas(
+             coords_por_id,
+             geocercas=None,
+@@ -349,7 +380,10 @@
+     return {
+         "ok": True,
+         "ruta": ruta_nodos,
+-        "evadio_geocercas": evadio_geocercas and len(alertas_geocerca) == 0,
++        # True = la ruta se calculó evitando las zonas BAM/SEC. (Antes quedaba en False siempre que hubiera cualquier alerta,
++        # y las CTR de origen y destino siempre generan alerta.)
++        "evadio_geocercas": evadio_geocercas,
++        "evasion": {"activa": evitar, "evadio": evadio_geocercas},
+         "distancia_total_km": round(distancia_km, 2),
+         "distancia_directa_extremos": distancia_resumen,
+         "coordenadas_originales": len(coords_base),
