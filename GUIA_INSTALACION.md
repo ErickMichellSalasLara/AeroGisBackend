@@ -128,50 +128,7 @@ Para **detener** un servicio: `Ctrl + C` en su terminal. La siguiente vez solo n
 
 ---
 
-## Parte 6 — Subir el proyecto a GitHub
-
-### 6.1 Antes de subir
-- El archivo `.gitignore` ya excluye `node_modules`, `.env` y entornos virtuales: **no se suben** (se regeneran con `npm install` y `pip install`).
-- El repositorio **no contiene contraseñas ni claves**.
-- La carpeta `backend/data/` contiene los datos de ejemplo del proyecto. Confirma con tu equipo o con el CIO que se pueden compartir y usa un repositorio **privado**.
-
-### 6.2 Crear el repositorio en GitHub
-1. Entra a github.com → **New repository**.
-2. Nombre: `aerogis`. Visibilidad: **Private**.
-3. **No** marques *Add a README* ni *.gitignore* (ya existen en el proyecto).
-4. Pulsa **Create repository** y copia la dirección que muestra (`https://github.com/TU-USUARIO/aerogis.git`).
-
-### 6.3 Subirlo desde tu computadora
-Dentro de la carpeta `AeroGIS`:
-```bash
-git init
-git add .
-git status            # revisa la lista: NO deben aparecer node_modules ni .env
-git commit -m "AeroGIS: versión inicial para revisión"
-git branch -M main
-git remote add origin https://github.com/TU-USUARIO/aerogis.git
-git push -u origin main
-```
-Si Git pide identificarte la primera vez:
-```bash
-git config --global user.name "Tu Nombre"
-git config --global user.email "tu-correo@ejemplo.com"
-```
-GitHub puede pedir iniciar sesión en el navegador o un *Personal Access Token* en lugar de contraseña (Settings → Developer settings → Personal access tokens).
-
-### 6.4 Compartirlo con tu asesor
-En el repositorio: **Settings → Collaborators → Add people** y escribe su usuario o correo de GitHub. Después envíale la dirección del repositorio y esta guía (`docs/GUIA_INSTALACION.md`).
-
-### 6.5 Subir cambios futuros
-```bash
-git add .
-git commit -m "Describe aquí qué cambió"
-git push
-```
-
----
-
-## Parte 7 — Problemas frecuentes
+## Parte 6 — Problemas frecuentes
 
 | Síntoma | Solución |
 |---|---|
